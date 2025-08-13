@@ -164,8 +164,8 @@ export class GeminiClient {
     return this.getChat().getHistory();
   }
 
-  setHistory(history: Content[]) {
-    this.getChat().setHistory(history);
+  setHistory(history: Content[], sessionId?: string) {
+    this.getChat().setHistory(history, sessionId);
     this.forceFullIdeContext = true;
   }
 

@@ -4,89 +4,59 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import * as fsPromises from 'fs/promises';
 import React from 'react';
 import { Text } from 'ink';
+import {
+  getAllSessions,
+  getHistoryBySession,
+  deleteSession,
+  SessionInfo,
+  Content,
+} from '@google/gemini-cli-core';
 import { Colors } from '../colors.js';
 import {
-  CommandContext,
   SlashCommand,
   MessageActionReturn,
   CommandKind,
   SlashCommandActionReturn,
 } from './types.js';
-import path from 'path';
 import { HistoryItemWithoutId, MessageType } from '../types.js';
 
-interface ChatDetail {
-  name: string;
-  mtime: Date;
-}
-
-const getSavedChatTags = async (
-  context: CommandContext,
-  mtSortDesc: boolean,
-): Promise<ChatDetail[]> => {
-  const geminiDir = context.services.config?.getProjectTempDir();
-  if (!geminiDir) {
-    return [];
-  }
+const getSessions = async (): Promise<SessionInfo[]> => {
   try {
-    const file_head = 'checkpoint-';
-    const file_tail = '.json';
-    const files = await fsPromises.readdir(geminiDir);
-    const chatDetails: Array<{ name: string; mtime: Date }> = [];
-
-    for (const file of files) {
-      if (file.startsWith(file_head) && file.endsWith(file_tail)) {
-        const filePath = path.join(geminiDir, file);
-        const stats = await fsPromises.stat(filePath);
-        chatDetails.push({
-          name: file.slice(file_head.length, -file_tail.length),
-          mtime: stats.mtime,
-        });
-      }
-    }
-
-    chatDetails.sort((a, b) =>
-      mtSortDesc
-        ? b.mtime.getTime() - a.mtime.getTime()
-        : a.mtime.getTime() - b.mtime.getTime(),
-    );
-
-    return chatDetails;
-  } catch (_err) {
+    return await getAllSessions();
+  } catch {
+    // This might happen if the db hasn't been created yet.
     return [];
   }
 };
 
 const listCommand: SlashCommand = {
   name: 'list',
-  description: 'List saved conversation checkpoints',
+  description: 'List saved conversation sessions',
   kind: CommandKind.BUILT_IN,
-  action: async (context): Promise<MessageActionReturn> => {
-    const chatDetails = await getSavedChatTags(context, false);
-    if (chatDetails.length === 0) {
+  action: async (): Promise<MessageActionReturn> => {
+    const sessions = await getSessions();
+    if (sessions.length === 0) {
       return {
         type: 'message',
         messageType: 'info',
-        content: 'No saved conversation checkpoints found.',
+        content: 'No saved conversation sessions found.',
       };
     }
 
-    const maxNameLength = Math.max(
-      ...chatDetails.map((chat) => chat.name.length),
+    const maxIdLength = Math.max(
+      ...sessions.map((s) => s.sessionId.slice(0, 8).length),
     );
 
     let message = 'List of saved conversations:\n\n';
-    for (const chat of chatDetails) {
-      const paddedName = chat.name.padEnd(maxNameLength, ' ');
-      const isoString = chat.mtime.toISOString();
-      const match = isoString.match(/(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/);
-      const formattedDate = match ? `${match[1]} ${match[2]}` : 'Invalid Date';
-      message += `  - \u001b[36m${paddedName}\u001b[0m  \u001b[90m(saved on ${formattedDate})\u001b[0m\n`;
+    for (const session of sessions) {
+      const paddedId = session.sessionId.slice(0, 8).padEnd(maxIdLength, ' ');
+      const startTime = new Date(session.startTime).toLocaleString();
+      const messageCount = `${session.messageCount} messages`.padEnd(12, ' ');
+      message += `  - \u001b[36m${paddedId}\u001b[0m  \u001b[90m(${messageCount} | started ${startTime})\u001b[0m\n`;
     }
-    message += `\n\u001b[90mNote: Newest last, oldest first\u001b[0m`;
+    message += `\n\u001b[90mUse '/chat resume <session_id>' to load a conversation.\u001b[0m`;
     return {
       type: 'message',
       messageType: 'info',
@@ -97,93 +67,39 @@ const listCommand: SlashCommand = {
 
 const saveCommand: SlashCommand = {
   name: 'save',
-  description:
-    'Save the current conversation as a checkpoint. Usage: /chat save <tag>',
+  description: 'Informs user that conversation history is saved automatically.',
   kind: CommandKind.BUILT_IN,
-  action: async (context, args): Promise<SlashCommandActionReturn | void> => {
-    const tag = args.trim();
-    if (!tag) {
-      return {
-        type: 'message',
-        messageType: 'error',
-        content: 'Missing tag. Usage: /chat save <tag>',
-      };
-    }
-
-    const { logger, config } = context.services;
-    await logger.initialize();
-
-    if (!context.overwriteConfirmed) {
-      const exists = await logger.checkpointExists(tag);
-      if (exists) {
-        return {
-          type: 'confirm_action',
-          prompt: React.createElement(
-            Text,
-            null,
-            'A checkpoint with the tag ',
-            React.createElement(Text, { color: Colors.AccentPurple }, tag),
-            ' already exists. Do you want to overwrite it?',
-          ),
-          originalInvocation: {
-            raw: context.invocation?.raw || `/chat save ${tag}`,
-          },
-        };
-      }
-    }
-
-    const chat = await config?.getGeminiClient()?.getChat();
-    if (!chat) {
-      return {
-        type: 'message',
-        messageType: 'error',
-        content: 'No chat client available to save conversation.',
-      };
-    }
-
-    const history = chat.getHistory();
-    if (history.length > 0) {
-      await logger.saveCheckpoint(history, tag);
-      return {
-        type: 'message',
-        messageType: 'info',
-        content: `Conversation checkpoint saved with tag: ${tag}.`,
-      };
-    } else {
-      return {
-        type: 'message',
-        messageType: 'info',
-        content: 'No conversation found to save.',
-      };
-    }
-  },
+  action: async (): Promise<SlashCommandActionReturn | void> => ({
+    type: 'message',
+    messageType: 'info',
+    content:
+      'Conversation history is now saved automatically with every message.',
+  }),
 };
 
 const resumeCommand: SlashCommand = {
   name: 'resume',
   altNames: ['load'],
   description:
-    'Resume a conversation from a checkpoint. Usage: /chat resume <tag>',
+    'Resume a conversation from a session. Usage: /chat resume <session_id>',
   kind: CommandKind.BUILT_IN,
-  action: async (context, args) => {
-    const tag = args.trim();
-    if (!tag) {
+  action: async (context, args): Promise<SlashCommandActionReturn | void> => {
+    const sessionId = args.trim();
+    if (!sessionId) {
       return {
         type: 'message',
         messageType: 'error',
-        content: 'Missing tag. Usage: /chat resume <tag>',
+        content: 'Missing session_id. Usage: /chat resume <session_id>',
       };
     }
 
-    const { logger } = context.services;
-    await logger.initialize();
-    const conversation = await logger.loadCheckpoint(tag);
+    const conversation = await getHistoryBySession(sessionId);
 
     if (conversation.length === 0) {
       return {
         type: 'message',
         messageType: 'info',
-        content: `No saved checkpoint found with tag: ${tag}.`,
+        content: `No saved session found with id: ${sessionId}.`,
       };
     }
 
@@ -192,82 +108,82 @@ const resumeCommand: SlashCommand = {
       model: MessageType.GEMINI,
     };
 
-    const uiHistory: HistoryItemWithoutId[] = [];
-    let hasSystemPrompt = false;
-    let i = 0;
-
-    for (const item of conversation) {
-      i += 1;
+    const uiHistory: HistoryItemWithoutId[] = conversation.map((item) => {
       const text =
-        item.parts
+        (item as { parts: Array<{ text?: string }> }).parts
           ?.filter((m) => !!m.text)
           .map((m) => m.text)
           .join('') || '';
-      if (!text) {
-        continue;
-      }
-      if (i === 1 && text.match(/context for our chat/)) {
-        hasSystemPrompt = true;
-      }
-      if (i > 2 || !hasSystemPrompt) {
-        uiHistory.push({
-          type: (item.role && rolemap[item.role]) || MessageType.GEMINI,
-          text,
-        } as HistoryItemWithoutId);
-      }
-    }
+      return {
+        type:
+          ((item as { role: string }).role &&
+            rolemap[(item as { role: string }).role]) ||
+          MessageType.GEMINI,
+        text,
+      } as HistoryItemWithoutId;
+    });
+
     return {
       type: 'load_history',
       history: uiHistory,
-      clientHistory: conversation,
+      clientHistory: conversation as Content[],
+      sessionId,
     };
   },
-  completion: async (context, partialArg) => {
-    const chatDetails = await getSavedChatTags(context, true);
-    return chatDetails
-      .map((chat) => chat.name)
-      .filter((name) => name.startsWith(partialArg));
-  },
+  completion: async (_context, partialArg) =>
+    (await getSessions())
+      .map((s) => s.sessionId)
+      .filter((id) => id.startsWith(partialArg)),
 };
 
 const deleteCommand: SlashCommand = {
   name: 'delete',
-  description: 'Delete a conversation checkpoint. Usage: /chat delete <tag>',
+  description:
+    'Delete a conversation session. Usage: /chat delete <session_id>',
   kind: CommandKind.BUILT_IN,
-  action: async (context, args): Promise<MessageActionReturn> => {
-    const tag = args.trim();
-    if (!tag) {
+  action: async (context, args): Promise<SlashCommandActionReturn | void> => {
+    const sessionId = args.trim();
+    if (!sessionId) {
       return {
         type: 'message',
         messageType: 'error',
-        content: 'Missing tag. Usage: /chat delete <tag>',
+        content: 'Missing session_id. Usage: /chat delete <session_id>',
       };
     }
 
-    const { logger } = context.services;
-    await logger.initialize();
-    const deleted = await logger.deleteCheckpoint(tag);
-
-    if (deleted) {
+    // A simple confirmation before deleting.
+    if (!context.overwriteConfirmed) {
       return {
-        type: 'message',
-        messageType: 'info',
-        content: `Conversation checkpoint '${tag}' has been deleted.`,
-      };
-    } else {
-      return {
-        type: 'message',
-        messageType: 'error',
-        content: `Error: No checkpoint found with tag '${tag}'.`,
+        type: 'confirm_action',
+        prompt: React.createElement(
+          Text,
+          null,
+          'Are you sure you want to delete session ',
+          React.createElement(
+            Text,
+            { color: Colors.AccentPurple },
+            sessionId.slice(0, 8),
+          ),
+          '?',
+        ),
+        originalInvocation: {
+          raw: context.invocation?.raw || `/chat delete ${sessionId}`,
+        },
       };
     }
+
+    await deleteSession(sessionId);
+
+    return {
+      type: 'message',
+      messageType: 'info',
+      content: `Conversation session '${sessionId.slice(0, 8)}' has been deleted.`,
+    };
   },
-  completion: async (context, partialArg) => {
-    const chatDetails = await getSavedChatTags(context, true);
-    return chatDetails
-      .map((chat) => chat.name)
-      .filter((name) => name.startsWith(partialArg));
-  },
+  completion: async (_context, partialArg) =>
+    (await getSessions())
+      .map((s) => s.sessionId)
+      .filter((id) => id.startsWith(partialArg)),
 };
 
 export const chatCommand: SlashCommand = {

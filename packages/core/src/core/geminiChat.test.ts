@@ -16,6 +16,8 @@ import { GeminiChat } from './geminiChat.js';
 import { Config } from '../config/config.js';
 import { setSimulate429 } from '../utils/testUtils.js';
 
+vi.mock('./storage.js');
+
 // Mocks
 const mockModelsModule = {
   generateContent: vi.fn(),
@@ -131,23 +133,23 @@ describe('GeminiChat', () => {
       parts: [{ text: 'User input' }],
     };
 
-    it('should add user input and a single model output to history', () => {
+    it('should add user input and a single model output to history', async () => {
       const modelOutput: Content[] = [
         { role: 'model', parts: [{ text: 'Model output' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutput);
+      await chat.recordHistory(userInput, modelOutput);
       const history = chat.getHistory();
       expect(history).toEqual([userInput, modelOutput[0]]);
     });
 
-    it('should consolidate adjacent model outputs', () => {
+    it('should consolidate adjacent model outputs', async () => {
       const modelOutputParts: Content[] = [
         { role: 'model', parts: [{ text: 'Model part 1' }] },
         { role: 'model', parts: [{ text: 'Model part 2' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputParts);
+      await chat.recordHistory(userInput, modelOutputParts);
       const history = chat.getHistory();
       expect(history.length).toBe(2);
       expect(history[0]).toEqual(userInput);
@@ -155,14 +157,14 @@ describe('GeminiChat', () => {
       expect(history[1].parts).toEqual([{ text: 'Model part 1Model part 2' }]);
     });
 
-    it('should handle a mix of user and model roles in outputContents (though unusual)', () => {
+    it('should handle a mix of user and model roles in outputContents (though unusual)', async () => {
       const mixedOutput: Content[] = [
         { role: 'model', parts: [{ text: 'Model 1' }] },
         { role: 'user', parts: [{ text: 'Unexpected User' }] }, // This should be pushed as is
         { role: 'model', parts: [{ text: 'Model 2' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, mixedOutput);
+      await chat.recordHistory(userInput, mixedOutput);
       const history = chat.getHistory();
       expect(history.length).toBe(4); // user, model1, user_unexpected, model2
       expect(history[0]).toEqual(userInput);
@@ -171,34 +173,34 @@ describe('GeminiChat', () => {
       expect(history[3]).toEqual(mixedOutput[2]);
     });
 
-    it('should consolidate multiple adjacent model outputs correctly', () => {
+    it('should consolidate multiple adjacent model outputs correctly', async () => {
       const modelOutputParts: Content[] = [
         { role: 'model', parts: [{ text: 'M1' }] },
         { role: 'model', parts: [{ text: 'M2' }] },
         { role: 'model', parts: [{ text: 'M3' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputParts);
+      await chat.recordHistory(userInput, modelOutputParts);
       const history = chat.getHistory();
       expect(history.length).toBe(2);
       expect(history[1].parts).toEqual([{ text: 'M1M2M3' }]);
     });
 
-    it('should not consolidate if roles are different between model outputs', () => {
+    it('should not consolidate if roles are different between model outputs', async () => {
       const modelOutputParts: Content[] = [
         { role: 'model', parts: [{ text: 'M1' }] },
         { role: 'user', parts: [{ text: 'Interjecting User' }] },
         { role: 'model', parts: [{ text: 'M2' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputParts);
+      await chat.recordHistory(userInput, modelOutputParts);
       const history = chat.getHistory();
       expect(history.length).toBe(4); // user, M1, Interjecting User, M2
       expect(history[1].parts).toEqual([{ text: 'M1' }]);
       expect(history[3].parts).toEqual([{ text: 'M2' }]);
     });
 
-    it('should merge with last history entry if it is also a model output', () => {
+    it('should merge with last history entry if it is also a model output', async () => {
       // @ts-expect-error Accessing private property for test setup
       chat.history = [
         userInput,
@@ -210,7 +212,7 @@ describe('GeminiChat', () => {
         { role: 'model', parts: [{ text: 'New Model Part 2' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, newModelOutput); // userInput here is for the *next* turn, but history is already primed
+      await chat.recordHistory(userInput, newModelOutput); // userInput here is for the *next* turn, but history is already primed
 
       // Reset and set up a more realistic scenario for merging with existing history
       chat = new GeminiChat(mockConfig, mockModelsModule, config, []);
@@ -222,7 +224,7 @@ describe('GeminiChat', () => {
         { role: 'model', parts: [{ text: 'First model response' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(firstUserInput, firstModelOutput);
+      await chat.recordHistory(firstUserInput, firstModelOutput);
 
       const secondUserInput: Content = {
         role: 'user',
@@ -233,7 +235,7 @@ describe('GeminiChat', () => {
         { role: 'model', parts: [{ text: 'Second model response part 2' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(secondUserInput, secondModelOutput);
+      await chat.recordHistory(secondUserInput, secondModelOutput);
 
       const finalHistory = chat.getHistory();
       expect(finalHistory.length).toBe(4); // user1, model1, user2, model2(consolidated)
@@ -246,7 +248,7 @@ describe('GeminiChat', () => {
       ]);
     });
 
-    it('should correctly merge consolidated new output with existing model history', () => {
+    it('should correctly merge consolidated new output with existing model history', async () => {
       // Setup: history ends with a model turn
       const initialUser: Content = {
         role: 'user',
@@ -272,7 +274,7 @@ describe('GeminiChat', () => {
       ];
 
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(currentUserInput, newModelParts);
+      await chat.recordHistory(currentUserInput, newModelParts);
       const history = chat.getHistory();
 
       // Expected: initialUser, initialModel, currentUserInput, consolidatedNewModelParts
@@ -286,9 +288,9 @@ describe('GeminiChat', () => {
       ]);
     });
 
-    it('should handle empty modelOutput array', () => {
+    it('should handle empty modelOutput array', async () => {
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, []);
+      await chat.recordHistory(userInput, []);
       const history = chat.getHistory();
       // If modelOutput is empty, it might push a default empty model part depending on isFunctionResponse
       // Assuming isFunctionResponse(userInput) is false for this simple text input
@@ -298,7 +300,7 @@ describe('GeminiChat', () => {
       expect(history[1].parts).toEqual([]);
     });
 
-    it('should handle aggregating modelOutput', () => {
+    it('should handle aggregating modelOutput', async () => {
       const modelOutputUndefinedParts: Content[] = [
         { role: 'model', parts: [{ text: 'First model part' }] },
         { role: 'model', parts: [{ text: 'Second model part' }] },
@@ -307,7 +309,7 @@ describe('GeminiChat', () => {
         { role: 'model', parts: [] }, // Test empty parts array
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputUndefinedParts);
+      await chat.recordHistory(userInput, modelOutputUndefinedParts);
       const history = chat.getHistory();
       expect(history.length).toBe(5);
       expect(history[0]).toEqual(userInput);
@@ -323,14 +325,14 @@ describe('GeminiChat', () => {
       expect(history[4].parts).toEqual([]);
     });
 
-    it('should handle modelOutput with parts being undefined or empty (if they pass initial every check)', () => {
+    it('should handle modelOutput with parts being undefined or empty (if they pass initial every check)', async () => {
       const modelOutputUndefinedParts: Content[] = [
         { role: 'model', parts: [{ text: 'Text part' }] },
         { role: 'model', parts: undefined as unknown as Part[] }, // Test undefined parts
         { role: 'model', parts: [] }, // Test empty parts array
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputUndefinedParts);
+      await chat.recordHistory(userInput, modelOutputUndefinedParts);
       const history = chat.getHistory();
       expect(history.length).toBe(4); // userInput, model1 (text), model2 (undefined parts), model3 (empty parts)
       expect(history[0]).toEqual(userInput);
@@ -342,7 +344,7 @@ describe('GeminiChat', () => {
       expect(history[3].parts).toEqual([]);
     });
 
-    it('should correctly handle automaticFunctionCallingHistory', () => {
+    it('should correctly handle automaticFunctionCallingHistory', async () => {
       const afcHistory: Content[] = [
         { role: 'user', parts: [{ text: 'AFC User' }] },
         { role: 'model', parts: [{ text: 'AFC Model' }] },
@@ -351,7 +353,7 @@ describe('GeminiChat', () => {
         { role: 'model', parts: [{ text: 'Regular Model Output' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutput, afcHistory);
+      await chat.recordHistory(userInput, modelOutput, afcHistory);
       const history = chat.getHistory();
       expect(history.length).toBe(3);
       expect(history[0]).toEqual(afcHistory[0]);
@@ -359,25 +361,25 @@ describe('GeminiChat', () => {
       expect(history[2]).toEqual(modelOutput[0]);
     });
 
-    it('should add userInput if AFC history is present but empty', () => {
+    it('should add userInput if AFC history is present but empty', async () => {
       const modelOutput: Content[] = [
         { role: 'model', parts: [{ text: 'Model Output' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutput, []); // Empty AFC history
+      await chat.recordHistory(userInput, modelOutput, []); // Empty AFC history
       const history = chat.getHistory();
       expect(history.length).toBe(2);
       expect(history[0]).toEqual(userInput);
       expect(history[1]).toEqual(modelOutput[0]);
     });
 
-    it('should skip "thought" content from modelOutput', () => {
+    it('should skip "thought" content from modelOutput', async () => {
       const modelOutputWithThought: Content[] = [
         { role: 'model', parts: [{ thought: true }, { text: 'Visible text' }] },
         { role: 'model', parts: [{ text: 'Another visible text' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputWithThought);
+      await chat.recordHistory(userInput, modelOutputWithThought);
       const history = chat.getHistory();
       expect(history.length).toBe(2); // User input + consolidated model output
       expect(history[0]).toEqual(userInput);
@@ -386,18 +388,18 @@ describe('GeminiChat', () => {
       expect(history[1].parts).toEqual([{ text: 'Another visible text' }]);
     });
 
-    it('should skip "thought" content even if it is the only content', () => {
+    it('should skip "thought" content even if it is the only content', async () => {
       const modelOutputOnlyThought: Content[] = [
         { role: 'model', parts: [{ thought: true }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputOnlyThought);
+      await chat.recordHistory(userInput, modelOutputOnlyThought);
       const history = chat.getHistory();
       expect(history.length).toBe(1); // User input + default empty model part
       expect(history[0]).toEqual(userInput);
     });
 
-    it('should correctly consolidate text parts when a thought part is in between', () => {
+    it('should correctly consolidate text parts when a thought part is in between', async () => {
       const modelOutputMixed: Content[] = [
         { role: 'model', parts: [{ text: 'Part 1.' }] },
         {
@@ -407,7 +409,7 @@ describe('GeminiChat', () => {
         { role: 'model', parts: [{ text: 'Part 2.' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputMixed);
+      await chat.recordHistory(userInput, modelOutputMixed);
       const history = chat.getHistory();
       expect(history.length).toBe(2);
       expect(history[0]).toEqual(userInput);
@@ -415,7 +417,7 @@ describe('GeminiChat', () => {
       expect(history[1].parts).toEqual([{ text: 'Part 1.Part 2.' }]);
     });
 
-    it('should handle multiple thought parts correctly', () => {
+    it('should handle multiple thought parts correctly', async () => {
       const modelOutputMultipleThoughts: Content[] = [
         { role: 'model', parts: [{ thought: true }] },
         { role: 'model', parts: [{ text: 'Visible 1' }] },
@@ -423,7 +425,7 @@ describe('GeminiChat', () => {
         { role: 'model', parts: [{ text: 'Visible 2' }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputMultipleThoughts);
+      await chat.recordHistory(userInput, modelOutputMultipleThoughts);
       const history = chat.getHistory();
       expect(history.length).toBe(2);
       expect(history[0]).toEqual(userInput);
@@ -431,13 +433,13 @@ describe('GeminiChat', () => {
       expect(history[1].parts).toEqual([{ text: 'Visible 1Visible 2' }]);
     });
 
-    it('should handle thought part at the end of outputContents', () => {
+    it('should handle thought part at the end of outputContents', async () => {
       const modelOutputThoughtAtEnd: Content[] = [
         { role: 'model', parts: [{ text: 'Visible text' }] },
         { role: 'model', parts: [{ thought: true }] },
       ];
       // @ts-expect-error Accessing private method for testing purposes
-      chat.recordHistory(userInput, modelOutputThoughtAtEnd);
+      await chat.recordHistory(userInput, modelOutputThoughtAtEnd);
       const history = chat.getHistory();
       expect(history.length).toBe(2);
       expect(history[0]).toEqual(userInput);

@@ -16,6 +16,8 @@ import {
   Part,
   Tool,
 } from '@google/genai';
+import { randomUUID } from 'crypto';
+import { saveMessage } from './storage.js';
 import { retryWithBackoff } from '../utils/retry.js';
 import { isFunctionResponse } from '../utils/messageInspectors.js';
 import { ContentGenerator, AuthType } from './contentGenerator.js';
@@ -118,14 +120,17 @@ export class GeminiChat {
   // A promise to represent the current state of the message being sent to the
   // model.
   private sendPromise: Promise<void> = Promise.resolve();
+  private sessionId: string;
 
   constructor(
     private readonly config: Config,
     private readonly contentGenerator: ContentGenerator,
     private readonly generationConfig: GenerateContentConfig = {},
     private history: Content[] = [],
+    sessionId?: string,
   ) {
     validateHistory(history);
+    this.sessionId = sessionId || randomUUID();
   }
 
   /**
@@ -413,8 +418,11 @@ export class GeminiChat {
   addHistory(content: Content): void {
     this.history.push(content);
   }
-  setHistory(history: Content[]): void {
+  setHistory(history: Content[], sessionId?: string): void {
     this.history = history;
+    if (sessionId) {
+      this.sessionId = sessionId;
+    }
   }
 
   setTools(tools: Tool[]): void {
@@ -488,7 +496,7 @@ export class GeminiChat {
     this.recordHistory(inputContent, outputContent);
   }
 
-  private recordHistory(
+  private async recordHistory(
     userInput: Content,
     modelOutput: Content[],
     automaticFunctionCallingHistory?: Content[],
@@ -521,11 +529,13 @@ export class GeminiChat {
       automaticFunctionCallingHistory &&
       automaticFunctionCallingHistory.length > 0
     ) {
+      // TODO: This history is not currently saved to DB.
       this.history.push(
         ...extractCuratedHistory(automaticFunctionCallingHistory),
       );
     } else {
       this.history.push(userInput);
+      await saveMessage(this.sessionId, 'user', userInput.parts || []);
     }
 
     // Consolidate adjacent model roles in outputContents
@@ -571,6 +581,11 @@ export class GeminiChat {
         consolidatedOutputContents.shift(); // Remove the first element as it's merged
       }
       this.history.push(...consolidatedOutputContents);
+      for (const content of consolidatedOutputContents) {
+        if (content.role === 'model') {
+          await saveMessage(this.sessionId, 'model', content.parts || []);
+        }
+      }
     }
   }
 

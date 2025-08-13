@@ -38,6 +38,8 @@ export async function setup() {
   process.env.INTEGRATION_TEST_FILE_DIR = runDir;
   process.env.GEMINI_CLI_INTEGRATION_TEST = 'true';
   process.env.TELEMETRY_LOG_FILE = join(runDir, 'telemetry.log');
+  // Set a mock API key to satisfy the auth check during initialization.
+  process.env.GEMINI_API_KEY = 'mock_api_key';
 
   if (process.env.KEEP_OUTPUT) {
     console.log(`Keeping output for test run in: ${runDir}`);

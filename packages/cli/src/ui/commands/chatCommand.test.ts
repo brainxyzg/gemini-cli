@@ -4,87 +4,35 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-  vi,
-  describe,
-  it,
-  expect,
-  beforeEach,
-  afterEach,
-  Mocked,
-} from 'vitest';
-
-import {
-  type CommandContext,
-  MessageActionReturn,
-  SlashCommand,
-} from './types.js';
-import { createMockCommandContext } from '../../test-utils/mockCommandContext.js';
-import { Content } from '@google/genai';
-import { GeminiClient } from '@google/gemini-cli-core';
-
-import * as fsPromises from 'fs/promises';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { chatCommand } from './chatCommand.js';
-import { Stats } from 'fs';
-import { HistoryItemWithoutId } from '../types.js';
+import { createMockCommandContext } from '../../test-utils/mockCommandContext.js';
+import {
+  getAllSessions,
+  getHistoryBySession,
+  deleteSession,
+  SessionInfo,
+} from '@google/gemini-cli-core';
+import { HistoryItemWithoutId, MessageType } from '../types.js';
+import { Content } from '@google/genai';
 
-vi.mock('fs/promises', () => ({
-  stat: vi.fn(),
-  readdir: vi.fn().mockResolvedValue(['file1.txt', 'file2.txt'] as string[]),
-}));
+vi.mock('@google/gemini-cli-core', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('@google/gemini-cli-core')>();
+  return {
+    ...original,
+    getAllSessions: vi.fn(),
+    getHistoryBySession: vi.fn(),
+    deleteSession: vi.fn(),
+  };
+});
 
 describe('chatCommand', () => {
-  const mockFs = fsPromises as Mocked<typeof fsPromises>;
-
-  let mockContext: CommandContext;
-  let mockGetChat: ReturnType<typeof vi.fn>;
-  let mockSaveCheckpoint: ReturnType<typeof vi.fn>;
-  let mockLoadCheckpoint: ReturnType<typeof vi.fn>;
-  let mockDeleteCheckpoint: ReturnType<typeof vi.fn>;
-  let mockGetHistory: ReturnType<typeof vi.fn>;
-
-  const getSubCommand = (
-    name: 'list' | 'save' | 'resume' | 'delete',
-  ): SlashCommand => {
-    const subCommand = chatCommand.subCommands?.find(
-      (cmd) => cmd.name === name,
-    );
-    if (!subCommand) {
-      throw new Error(`/chat ${name} command not found.`);
-    }
-    return subCommand;
-  };
+  let mockContext: ReturnType<typeof createMockCommandContext>;
 
   beforeEach(() => {
-    mockGetHistory = vi.fn().mockReturnValue([]);
-    mockGetChat = vi.fn().mockResolvedValue({
-      getHistory: mockGetHistory,
-    });
-    mockSaveCheckpoint = vi.fn().mockResolvedValue(undefined);
-    mockLoadCheckpoint = vi.fn().mockResolvedValue([]);
-    mockDeleteCheckpoint = vi.fn().mockResolvedValue(true);
-
-    mockContext = createMockCommandContext({
-      services: {
-        config: {
-          getProjectTempDir: () => '/tmp/gemini',
-          getGeminiClient: () =>
-            ({
-              getChat: mockGetChat,
-            }) as unknown as GeminiClient,
-        },
-        logger: {
-          saveCheckpoint: mockSaveCheckpoint,
-          loadCheckpoint: mockLoadCheckpoint,
-          deleteCheckpoint: mockDeleteCheckpoint,
-          initialize: vi.fn().mockResolvedValue(undefined),
-        },
-      },
-    });
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    mockContext = createMockCommandContext();
   });
 
   it('should have the correct main command definition', () => {
@@ -94,318 +42,169 @@ describe('chatCommand', () => {
   });
 
   describe('list subcommand', () => {
-    let listCommand: SlashCommand;
+    const listCommand = chatCommand.subCommands?.find((c) => c.name === 'list');
 
-    beforeEach(() => {
-      listCommand = getSubCommand('list');
-    });
-
-    it('should inform when no checkpoints are found', async () => {
-      mockFs.readdir.mockImplementation(
-        (async (_: string): Promise<string[]> =>
-          [] as string[]) as unknown as typeof fsPromises.readdir,
-      );
+    it('should inform when no sessions are found', async () => {
+      vi.mocked(getAllSessions).mockResolvedValue([]);
       const result = await listCommand?.action?.(mockContext, '');
       expect(result).toEqual({
         type: 'message',
         messageType: 'info',
-        content: 'No saved conversation checkpoints found.',
+        content: 'No saved conversation sessions found.',
       });
     });
 
-    it('should list found checkpoints', async () => {
-      const fakeFiles = ['checkpoint-test1.json', 'checkpoint-test2.json'];
-      const date = new Date();
-
-      mockFs.readdir.mockImplementation(
-        (async (_: string): Promise<string[]> =>
-          fakeFiles as string[]) as unknown as typeof fsPromises.readdir,
-      );
-      mockFs.stat.mockImplementation((async (path: string): Promise<Stats> => {
-        if (path.endsWith('test1.json')) {
-          return { mtime: date } as Stats;
-        }
-        return { mtime: new Date(date.getTime() + 1000) } as Stats;
-      }) as unknown as typeof fsPromises.stat);
-
-      const result = (await listCommand?.action?.(
-        mockContext,
-        '',
-      )) as MessageActionReturn;
-
-      const content = result?.content ?? '';
-      expect(result?.type).toBe('message');
+    it('should list found sessions', async () => {
+      const sessions: SessionInfo[] = [
+        {
+          sessionId: 'session-1-xxxxxxxx',
+          startTime: new Date('2023-01-01T12:00:00Z').toISOString(),
+          lastMessageTime: new Date('2023-01-01T12:30:00Z').toISOString(),
+          messageCount: 10,
+        },
+      ];
+      vi.mocked(getAllSessions).mockResolvedValue(sessions);
+      const result = await listCommand?.action?.(mockContext, '');
+      const content = (result as { content: string }).content;
       expect(content).toContain('List of saved conversations:');
-      const isoDate = date
-        .toISOString()
-        .match(/(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/);
-      const formattedDate = isoDate ? `${isoDate[1]} ${isoDate[2]}` : '';
-      expect(content).toContain(formattedDate);
-      const index1 = content.indexOf('- \u001b[36mtest1\u001b[0m');
-      const index2 = content.indexOf('- \u001b[36mtest2\u001b[0m');
-      expect(index1).toBeGreaterThanOrEqual(0);
-      expect(index2).toBeGreaterThan(index1);
-    });
-
-    it('should handle invalid date formats gracefully', async () => {
-      const fakeFiles = ['checkpoint-baddate.json'];
-      const badDate = {
-        toISOString: () => 'an-invalid-date-string',
-      } as Date;
-
-      mockFs.readdir.mockResolvedValue(fakeFiles);
-      mockFs.stat.mockResolvedValue({ mtime: badDate } as Stats);
-
-      const result = (await listCommand?.action?.(
-        mockContext,
-        '',
-      )) as MessageActionReturn;
-
-      const content = result?.content ?? '';
-      expect(content).toContain('(saved on Invalid Date)');
+      expect(content).toContain('session-');
+      expect(content).toContain('10 messages');
     });
   });
+
   describe('save subcommand', () => {
-    let saveCommand: SlashCommand;
-    const tag = 'my-tag';
-    let mockCheckpointExists: ReturnType<typeof vi.fn>;
-
-    beforeEach(() => {
-      saveCommand = getSubCommand('save');
-      mockCheckpointExists = vi.fn().mockResolvedValue(false);
-      mockContext.services.logger.checkpointExists = mockCheckpointExists;
-    });
-
-    it('should return an error if tag is missing', async () => {
-      const result = await saveCommand?.action?.(mockContext, '  ');
-      expect(result).toEqual({
-        type: 'message',
-        messageType: 'error',
-        content: 'Missing tag. Usage: /chat save <tag>',
-      });
-    });
-
-    it('should inform if conversation history is empty', async () => {
-      mockGetHistory.mockReturnValue([]);
-      const result = await saveCommand?.action?.(mockContext, tag);
+    const saveCommand = chatCommand.subCommands?.find((c) => c.name === 'save');
+    it('should inform the user that saving is automatic', async () => {
+      const result = await saveCommand?.action?.(mockContext, 'anything');
       expect(result).toEqual({
         type: 'message',
         messageType: 'info',
-        content: 'No conversation found to save.',
-      });
-    });
-
-    it('should save the conversation if checkpoint does not exist', async () => {
-      const history: HistoryItemWithoutId[] = [
-        {
-          type: 'user',
-          text: 'hello',
-        },
-      ];
-      mockGetHistory.mockReturnValue(history);
-      mockCheckpointExists.mockResolvedValue(false);
-
-      const result = await saveCommand?.action?.(mockContext, tag);
-
-      expect(mockCheckpointExists).toHaveBeenCalledWith(tag);
-      expect(mockSaveCheckpoint).toHaveBeenCalledWith(history, tag);
-      expect(result).toEqual({
-        type: 'message',
-        messageType: 'info',
-        content: `Conversation checkpoint saved with tag: ${tag}.`,
-      });
-    });
-
-    it('should return confirm_action if checkpoint already exists', async () => {
-      mockCheckpointExists.mockResolvedValue(true);
-      mockContext.invocation = {
-        raw: `/chat save ${tag}`,
-        name: 'save',
-        args: tag,
-      };
-
-      const result = await saveCommand?.action?.(mockContext, tag);
-
-      expect(mockCheckpointExists).toHaveBeenCalledWith(tag);
-      expect(mockSaveCheckpoint).not.toHaveBeenCalled();
-      expect(result).toMatchObject({
-        type: 'confirm_action',
-        originalInvocation: { raw: `/chat save ${tag}` },
-      });
-      // Check that prompt is a React element
-      expect(result).toHaveProperty('prompt');
-    });
-
-    it('should save the conversation if overwrite is confirmed', async () => {
-      const history: HistoryItemWithoutId[] = [
-        {
-          type: 'user',
-          text: 'hello',
-        },
-      ];
-      mockGetHistory.mockReturnValue(history);
-      mockContext.overwriteConfirmed = true;
-
-      const result = await saveCommand?.action?.(mockContext, tag);
-
-      expect(mockCheckpointExists).not.toHaveBeenCalled(); // Should skip existence check
-      expect(mockSaveCheckpoint).toHaveBeenCalledWith(history, tag);
-      expect(result).toEqual({
-        type: 'message',
-        messageType: 'info',
-        content: `Conversation checkpoint saved with tag: ${tag}.`,
+        content:
+          'Conversation history is now saved automatically with every message.',
       });
     });
   });
 
   describe('resume subcommand', () => {
-    const goodTag = 'good-tag';
-    const badTag = 'bad-tag';
+    const resumeCommand = chatCommand.subCommands?.find(
+      (c) => c.name === 'resume',
+    );
 
-    let resumeCommand: SlashCommand;
-    beforeEach(() => {
-      resumeCommand = getSubCommand('resume');
-    });
-
-    it('should return an error if tag is missing', async () => {
-      const result = await resumeCommand?.action?.(mockContext, '');
-
+    it('should return an error if session_id is missing', async () => {
+      const result = await resumeCommand?.action?.(mockContext, '  ');
       expect(result).toEqual({
         type: 'message',
         messageType: 'error',
-        content: 'Missing tag. Usage: /chat resume <tag>',
+        content: 'Missing session_id. Usage: /chat resume <session_id>',
       });
     });
 
-    it('should inform if checkpoint is not found', async () => {
-      mockLoadCheckpoint.mockResolvedValue([]);
-
-      const result = await resumeCommand?.action?.(mockContext, badTag);
-
+    it('should inform if session is not found', async () => {
+      const sessionId = 'non-existent-id';
+      vi.mocked(getHistoryBySession).mockResolvedValue([]);
+      const result = await resumeCommand?.action?.(mockContext, sessionId);
       expect(result).toEqual({
         type: 'message',
         messageType: 'info',
-        content: `No saved checkpoint found with tag: ${badTag}.`,
+        content: `No saved session found with id: ${sessionId}.`,
       });
     });
 
     it('should resume a conversation', async () => {
+      const sessionId = 'session-1';
       const conversation: Content[] = [
-        { role: 'user', parts: [{ text: 'hello gemini' }] },
-        { role: 'model', parts: [{ text: 'hello world' }] },
+        { role: 'user', parts: [{ text: 'Hello' }] },
+        { role: 'model', parts: [{ text: 'Hi there!' }] },
       ];
-      mockLoadCheckpoint.mockResolvedValue(conversation);
+      const expectedUiHistory: HistoryItemWithoutId[] = [
+        { type: MessageType.USER, text: 'Hello' },
+        { type: MessageType.GEMINI, text: 'Hi there!' },
+      ];
 
-      const result = await resumeCommand?.action?.(mockContext, goodTag);
+      vi.mocked(getHistoryBySession).mockResolvedValue(conversation);
+      const result = await resumeCommand?.action?.(mockContext, sessionId);
 
+      expect(getHistoryBySession).toHaveBeenCalledWith(sessionId);
       expect(result).toEqual({
         type: 'load_history',
-        history: [
-          { type: 'user', text: 'hello gemini' },
-          { type: 'gemini', text: 'hello world' },
-        ] as HistoryItemWithoutId[],
+        history: expectedUiHistory,
         clientHistory: conversation,
+        sessionId,
       });
     });
 
     describe('completion', () => {
       it('should provide completion suggestions', async () => {
-        const fakeFiles = ['checkpoint-alpha.json', 'checkpoint-beta.json'];
-        mockFs.readdir.mockImplementation(
-          (async (_: string): Promise<string[]> =>
-            fakeFiles as string[]) as unknown as typeof fsPromises.readdir,
-        );
-
-        mockFs.stat.mockImplementation(
-          (async (_: string): Promise<Stats> =>
-            ({
-              mtime: new Date(),
-            }) as Stats) as unknown as typeof fsPromises.stat,
-        );
+        const sessions: SessionInfo[] = [
+          {
+            sessionId: 'alpha-session',
+            messageCount: 1,
+            startTime: '',
+            lastMessageTime: '',
+          },
+          {
+            sessionId: 'beta-session',
+            messageCount: 1,
+            startTime: '',
+            lastMessageTime: '',
+          },
+        ];
+        vi.mocked(getAllSessions).mockResolvedValue(sessions);
 
         const result = await resumeCommand?.completion?.(mockContext, 'a');
-
-        expect(result).toEqual(['alpha']);
-      });
-
-      it('should suggest filenames sorted by modified time (newest first)', async () => {
-        const fakeFiles = ['checkpoint-test1.json', 'checkpoint-test2.json'];
-        const date = new Date();
-        mockFs.readdir.mockImplementation(
-          (async (_: string): Promise<string[]> =>
-            fakeFiles as string[]) as unknown as typeof fsPromises.readdir,
-        );
-        mockFs.stat.mockImplementation((async (
-          path: string,
-        ): Promise<Stats> => {
-          if (path.endsWith('test1.json')) {
-            return { mtime: date } as Stats;
-          }
-          return { mtime: new Date(date.getTime() + 1000) } as Stats;
-        }) as unknown as typeof fsPromises.stat);
-
-        const result = await resumeCommand?.completion?.(mockContext, '');
-        // Sort items by last modified time (newest first)
-        expect(result).toEqual(['test2', 'test1']);
+        expect(result).toEqual(['alpha-session']);
       });
     });
   });
 
   describe('delete subcommand', () => {
-    let deleteCommand: SlashCommand;
-    const tag = 'my-tag';
-    beforeEach(() => {
-      deleteCommand = getSubCommand('delete');
-    });
+    const deleteCommand = chatCommand.subCommands?.find(
+      (c) => c.name === 'delete',
+    );
+    const tag = 'my-session-id';
 
-    it('should return an error if tag is missing', async () => {
+    it('should return an error if session_id is missing', async () => {
       const result = await deleteCommand?.action?.(mockContext, '  ');
       expect(result).toEqual({
         type: 'message',
         messageType: 'error',
-        content: 'Missing tag. Usage: /chat delete <tag>',
+        content: 'Missing session_id. Usage: /chat delete <session_id>',
       });
     });
 
-    it('should return an error if checkpoint is not found', async () => {
-      mockDeleteCheckpoint.mockResolvedValue(false);
+    it('should ask for confirmation', async () => {
       const result = await deleteCommand?.action?.(mockContext, tag);
-      expect(result).toEqual({
-        type: 'message',
-        messageType: 'error',
-        content: `Error: No checkpoint found with tag '${tag}'.`,
-      });
+      expect(result?.type).toBe('confirm_action');
     });
 
-    it('should delete the conversation', async () => {
-      const result = await deleteCommand?.action?.(mockContext, tag);
-
-      expect(mockDeleteCheckpoint).toHaveBeenCalledWith(tag);
-      expect(result).toEqual({
-        type: 'message',
-        messageType: 'info',
-        content: `Conversation checkpoint '${tag}' has been deleted.`,
-      });
+    it('should delete the conversation if confirmed', async () => {
+      const contextWithConfirmation = {
+        ...mockContext,
+        overwriteConfirmed: true,
+      };
+      await deleteCommand?.action?.(contextWithConfirmation, tag);
+      expect(deleteSession).toHaveBeenCalledWith(tag);
     });
 
     describe('completion', () => {
       it('should provide completion suggestions', async () => {
-        const fakeFiles = ['checkpoint-alpha.json', 'checkpoint-beta.json'];
-        mockFs.readdir.mockImplementation(
-          (async (_: string): Promise<string[]> =>
-            fakeFiles as string[]) as unknown as typeof fsPromises.readdir,
-        );
-
-        mockFs.stat.mockImplementation(
-          (async (_: string): Promise<Stats> =>
-            ({
-              mtime: new Date(),
-            }) as Stats) as unknown as typeof fsPromises.stat,
-        );
-
-        const result = await deleteCommand?.completion?.(mockContext, 'a');
-
-        expect(result).toEqual(['alpha']);
+        const sessions: SessionInfo[] = [
+          {
+            sessionId: 'alpha-session',
+            messageCount: 1,
+            startTime: '',
+            lastMessageTime: '',
+          },
+          {
+            sessionId: 'beta-session',
+            messageCount: 1,
+            startTime: '',
+            lastMessageTime: '',
+          },
+        ];
+        vi.mocked(getAllSessions).mockResolvedValue(sessions);
+        const result = await deleteCommand?.completion?.(mockContext, 'b');
+        expect(result).toEqual(['beta-session']);
       });
     });
   });

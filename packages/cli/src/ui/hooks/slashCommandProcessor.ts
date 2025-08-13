@@ -375,7 +375,7 @@ export const useSlashCommandProcessor = (
                 case 'load_history': {
                   await config
                     ?.getGeminiClient()
-                    ?.setHistory(result.clientHistory);
+                    ?.setHistory(result.clientHistory, result.sessionId);
                   fullCommandContext.ui.clear();
                   result.history.forEach((item, index) => {
                     fullCommandContext.ui.addItem(item, index);

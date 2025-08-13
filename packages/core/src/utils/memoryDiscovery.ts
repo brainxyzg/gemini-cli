@@ -14,6 +14,11 @@ import {
   getAllGeminiMdFilenames,
 } from '../tools/memoryTool.js';
 import { FileDiscoveryService } from '../services/fileDiscoveryService.js';
+import {
+  clearInstructionalContexts,
+  getInstructionalContext,
+  saveInstructionalContexts,
+} from '../core/storage.js';
 import { processImports } from './memoryImportProcessor.js';
 import {
   DEFAULT_MEMORY_FILE_FILTERING_OPTIONS,
@@ -260,29 +265,9 @@ async function readGeminiMdFiles(
   return results;
 }
 
-function concatenateInstructions(
-  instructionContents: GeminiFileContent[],
-  // CWD is needed to resolve relative paths for display markers
-  currentWorkingDirectoryForDisplay: string,
-): string {
-  return instructionContents
-    .filter((item) => typeof item.content === 'string')
-    .map((item) => {
-      const trimmedContent = (item.content as string).trim();
-      if (trimmedContent.length === 0) {
-        return null;
-      }
-      const displayPath = path.isAbsolute(item.filePath)
-        ? path.relative(currentWorkingDirectoryForDisplay, item.filePath)
-        : item.filePath;
-      return `--- Context from: ${displayPath} ---\n${trimmedContent}\n--- End of Context from: ${displayPath} ---`;
-    })
-    .filter((block): block is string => block !== null)
-    .join('\n\n');
-}
-
 /**
- * Loads hierarchical GEMINI.md files and concatenates their content.
+ * Loads hierarchical GEMINI.md files into the database and returns the
+ * concatenated content.
  * This function is intended for use by the server.
  */
 export async function loadServerHierarchicalMemory(
@@ -300,8 +285,6 @@ export async function loadServerHierarchicalMemory(
       `Loading server hierarchical memory for CWD: ${currentWorkingDirectory} (importFormat: ${importFormat})`,
     );
 
-  // For the server, homedir() refers to the server process's home.
-  // This is consistent with how MemoryTool already finds the global path.
   const userHomePath = homedir();
   const filePaths = await getGeminiMdFilePathsInternal(
     currentWorkingDirectory,
@@ -313,31 +296,43 @@ export async function loadServerHierarchicalMemory(
     fileFilteringOptions || DEFAULT_MEMORY_FILE_FILTERING_OPTIONS,
     maxDirs,
   );
+
   if (filePaths.length === 0) {
     if (debugMode)
       logger.debug('No GEMINI.md files found in hierarchy of the workspace.');
+    await clearInstructionalContexts();
     return { memoryContent: '', fileCount: 0 };
   }
+
   const contentsWithPaths = await readGeminiMdFiles(
     filePaths,
     debugMode,
     importFormat,
   );
-  // Pass CWD for relative path display in concatenated content
-  const combinedInstructions = concatenateInstructions(
-    contentsWithPaths,
-    currentWorkingDirectory,
-  );
+
+  const validContents = contentsWithPaths
+    .filter(
+      (item) =>
+        typeof item.content === 'string' && item.content.trim().length > 0,
+    )
+    .map((item) => ({ path: item.filePath, content: item.content as string }));
+
+  await clearInstructionalContexts();
+  await saveInstructionalContexts(validContents);
+
+  const result = await getInstructionalContext(currentWorkingDirectory);
+
   if (debugMode)
     logger.debug(
-      `Combined instructions length: ${combinedInstructions.length}`,
+      `Combined instructions length: ${result.memoryContent.length}`,
     );
-  if (debugMode && combinedInstructions.length > 0)
+  if (debugMode && result.memoryContent.length > 0)
     logger.debug(
-      `Combined instructions (snippet): ${combinedInstructions.substring(0, 500)}...`,
+      `Combined instructions (snippet): ${result.memoryContent.substring(
+        0,
+        500,
+      )}...`,
     );
-  return {
-    memoryContent: combinedInstructions,
-    fileCount: contentsWithPaths.length,
-  };
+
+  return result;
 }

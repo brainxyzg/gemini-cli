@@ -114,6 +114,7 @@ export interface LoadHistoryActionReturn {
   type: 'load_history';
   history: HistoryItemWithoutId[];
   clientHistory: Content[]; // The history for the generative client
+  sessionId?: string;
 }
 
 /**
