@@ -1,0 +1,39 @@
+[tool.poetry]
+name = "gemini-py-core"
+version = "0.1.0"
+description = "Python core for gemini-cli"
+authors = ["Jules <jules@google.com>"]
+readme = "README.md"
+packages = [{include = "gemini_py_core"}]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+google-generativeai = "^0.8.5"
+gitpython = "^3.1.45"
+pathspec = "^0.12.1"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.0.0"
+ruff = "^0.4.0"
+black = "^24.0.0"
+mypy = "^1.9.0"
+pytest-mock = "^3.14.1"
+pytest-asyncio = "^1.1.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 88
+select = ["E", "F", "W", "I", "UP"]
+
+[tool.black]
+line-length = 88
+
+[tool.mypy]
+strict = true
